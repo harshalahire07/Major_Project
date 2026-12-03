@@ -21,9 +21,9 @@ class Settings(BaseSettings):
     llm_provider: str = "local"
     llm_model_name: str = "qwen2.5:3b"
     llm_temperature: float = 0.1
-    llm_max_tokens: int = 1024
-    llm_timeout: float = 120.0
-    context_max_tokens: int = 3000
+    llm_max_tokens: int = 256
+    llm_timeout: float = 180.0
+    context_max_tokens: int = 900
 
     ollama_base_url: str = "http://localhost:11434"
 
@@ -32,12 +32,12 @@ class Settings(BaseSettings):
     verification_device: str | None = None
     verification_entailment_threshold: float = 0.7
     verification_contradiction_threshold: float = 0.7
-    verification_top_k: int = 5
+    verification_top_k: int = 3
 
     # Repair settings
-    repair_max_iterations: int = 2
+    repair_max_iterations: int = 1
     repair_temperature: float = 0.1
-    repair_additional_retrieval_top_k: int = 5
+    repair_additional_retrieval_top_k: int = 2
     repair_entailment_threshold: float = 0.60
 
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"

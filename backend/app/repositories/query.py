@@ -73,7 +73,7 @@ class QueryRepository:
                     for idx, cdata in enumerate(claims_data):
                         claim_record = ClaimRecord(
                             answer_id=answer_record.id,
-                            claim_id=cdata.get("claim_id", f"claim-{idx}"),
+                            claim_id=str(cdata.get("claim_id", f"claim-{idx}")),
                             claim_order=idx,
                             original_text=cdata.get("original_claim_text", cdata.get("claim_text", "")),
                             current_text=cdata.get("current_claim_text", cdata.get("claim_text", "")),
@@ -88,15 +88,31 @@ class QueryRepository:
                         # Save initial verification
                         if "original_verification_result" in cdata and cdata["original_verification_result"]:
                             ovr = cdata["original_verification_result"]
-                            scores = ovr.get("scores", {}) if isinstance(ovr, dict) else getattr(ovr, "scores", {})
+                            is_dict = isinstance(ovr, dict)
+                            scores = ovr.get("scores", {}) if is_dict else getattr(ovr, "scores", None)
+                            ent_score = (
+                                scores.get("entailment", 0.0)
+                                if isinstance(scores, dict)
+                                else (ovr.get("entailment_score", 0.0) if is_dict else (getattr(ovr, "entailment_score", 0.0) or 0.0))
+                            )
+                            cnt_score = (
+                                scores.get("contradiction", 0.0)
+                                if isinstance(scores, dict)
+                                else (ovr.get("contradiction_score", 0.0) if is_dict else (getattr(ovr, "contradiction_score", 0.0) or 0.0))
+                            )
+                            neu_score = (
+                                scores.get("neutral", 0.0)
+                                if isinstance(scores, dict)
+                                else (ovr.get("neutral_score", 0.0) if is_dict else (getattr(ovr, "neutral_score", 0.0) or 0.0))
+                            )
                             v_record = ClaimVerificationRecord(
                                 claim_id=claim_record.id,
                                 stage="initial",
-                                status=ovr.get("status", "UNVERIFIABLE") if isinstance(ovr, dict) else getattr(ovr, "status", "UNVERIFIABLE"),
-                                entailment_score=scores.get("entailment", 0.0) if scores else 0.0,
-                                contradiction_score=scores.get("contradiction", 0.0) if scores else 0.0,
-                                neutral_score=scores.get("neutral", 0.0) if scores else 0.0,
-                                model_name=ovr.get("model_name", "cross-encoder/nli-deberta-v3-small") if isinstance(ovr, dict) else getattr(ovr, "model_name", "cross-encoder/nli-deberta-v3-small"),
+                                status=ovr.get("status", "UNVERIFIABLE") if is_dict else getattr(ovr, "status", "UNVERIFIABLE"),
+                                entailment_score=float(ent_score or 0.0),
+                                contradiction_score=float(cnt_score or 0.0),
+                                neutral_score=float(neu_score or 0.0),
+                                model_name=ovr.get("model_name", "cross-encoder/nli-deberta-v3-small") if is_dict else getattr(ovr, "model_name", "cross-encoder/nli-deberta-v3-small"),
                             )
                             self.session.add(v_record)
 
@@ -110,7 +126,7 @@ class QueryRepository:
                                 document_id=ev_dict.get("document_id"),
                                 page_number=ev_dict.get("page_number", 1),
                                 text_content=ev_dict.get("text", ""),
-                                similarity_score=ev_dict.get("score", 0.0),
+                                similarity_score=float(ev_dict.get("score", 0.0) or 0.0),
                                 is_supporting=True,
                             )
                             self.session.add(ev_record)
@@ -120,15 +136,26 @@ class QueryRepository:
                         for attempt in repair_attempts:
                             att_dict = attempt if isinstance(attempt, dict) else attempt.__dict__ if hasattr(attempt, "__dict__") else {}
                             vr_after = att_dict.get("verification_after_repair", {})
-                            vr_dict = vr_after if isinstance(vr_after, dict) else vr_after.__dict__ if hasattr(vr_after, "__dict__") else {}
+                            vr_is_dict = isinstance(vr_after, dict)
+                            vr_scores = vr_after.get("scores", {}) if vr_is_dict else getattr(vr_after, "scores", None)
+                            att_ent = (
+                                vr_scores.get("entailment", 0.0)
+                                if isinstance(vr_scores, dict)
+                                else (vr_after.get("entailment_score", 0.0) if vr_is_dict else (getattr(vr_after, "entailment_score", 0.0) or 0.0))
+                            )
+                            att_cnt = (
+                                vr_scores.get("contradiction", 0.0)
+                                if isinstance(vr_scores, dict)
+                                else (vr_after.get("contradiction_score", 0.0) if vr_is_dict else (getattr(vr_after, "contradiction_score", 0.0) or 0.0))
+                            )
                             att_record = RepairAttemptRecord(
                                 claim_id=claim_record.id,
                                 iteration=att_dict.get("iteration", 1),
                                 original_text=att_dict.get("original_claim_text", ""),
                                 candidate_text=att_dict.get("repaired_claim_text", ""),
-                                status_after=vr_dict.get("status", "UNVERIFIABLE"),
-                                entailment_score=vr_dict.get("scores", {}).get("entailment", 0.0) if isinstance(vr_dict.get("scores"), dict) else 0.0,
-                                contradiction_score=vr_dict.get("scores", {}).get("contradiction", 0.0) if isinstance(vr_dict.get("scores"), dict) else 0.0,
+                                status_after=vr_after.get("status", "UNVERIFIABLE") if vr_is_dict else getattr(vr_after, "status", "UNVERIFIABLE"),
+                                entailment_score=float(att_ent or 0.0),
+                                contradiction_score=float(att_cnt or 0.0),
                             )
                             self.session.add(att_record)
 

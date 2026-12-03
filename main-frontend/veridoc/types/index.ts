@@ -102,6 +102,34 @@ export interface EvaluationSummaryItem {
   full_answer: string;
 }
 
+export interface LiveEvaluationAudit {
+  query_id: string;
+  question: string;
+  mode: string;
+  model_name: string;
+  execution_time_sec: number | null;
+  claim_count: number;
+  supported_count: number;
+  repaired_count: number;
+  contradicted_count: number;
+  unverifiable_count: number;
+  created_at: string | null;
+}
+
+export interface LiveEvaluationStats {
+  total_documents: number;
+  total_chunks: number;
+  total_queries: number;
+  total_claims: number;
+  supported_claims: number;
+  contradicted_claims: number;
+  unverifiable_claims: number;
+  repaired_claims: number;
+  support_rate_pct: number;
+  avg_latency_sec: number | null;
+  recent_audits: LiveEvaluationAudit[];
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";

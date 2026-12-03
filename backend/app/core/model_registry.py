@@ -61,11 +61,17 @@ class ModelRegistry:
         except Exception as e:
             logger.error("Failed to pre-warm NLIVerificationProvider: %s", e)
 
-        # 4. Initialize Ollama LLM Provider
+        # 4. Initialize and pre-warm Ollama LLM Provider
         try:
             if cls._llm_provider is None:
                 cls._llm_provider = OllamaQwenProvider()
-                logger.info("OllamaQwenProvider initialized.")
+                import httpx
+                with httpx.Client(trust_env=False, timeout=60.0) as client:
+                    client.post(
+                        f"{settings.ollama_base_url.rstrip('/')}/api/generate",
+                        json={"model": settings.llm_model_name, "prompt": "", "keep_alive": "30m"},
+                    )
+                logger.info("OllamaQwenProvider initialized and pre-warmed.")
         except Exception as e:
             logger.error("Failed to initialize OllamaQwenProvider: %s", e)
 

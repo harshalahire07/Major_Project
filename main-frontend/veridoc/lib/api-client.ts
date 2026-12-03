@@ -4,6 +4,7 @@ import type {
   DocumentSummary,
   EvaluationMetrics,
   EvaluationSummaryItem,
+  LiveEvaluationStats,
   QueryResponse,
 } from "@/types";
 
@@ -318,6 +319,53 @@ export const apiClient = {
       }
     } catch {}
     return SEED_SUMMARY_ITEMS;
+  },
+
+  async getLiveEvaluation(): Promise<LiveEvaluationStats | null> {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/v1/evaluation/live`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {}
+    return null;
+  },
+
+  async getRealBenchmarkEvaluation(): Promise<{
+    metrics: EvaluationMetrics | null;
+    summary: EvaluationSummaryItem[];
+    live: LiveEvaluationStats | null;
+    connected: boolean;
+  }> {
+    try {
+      const base = getApiBaseUrl();
+      const [mRes, sRes, lRes] = await Promise.all([
+        fetch(`${base}/api/v1/evaluation/metrics`, { cache: "no-store" }),
+        fetch(`${base}/api/v1/evaluation/summary`, { cache: "no-store" }),
+        fetch(`${base}/api/v1/evaluation/live`, { cache: "no-store" }),
+      ]);
+
+      const metrics = mRes.ok ? await mRes.json() : null;
+      const sJson = sRes.ok ? await sRes.json() : null;
+      const summary = Array.isArray(sJson?.items) ? sJson.items : [];
+      const live = lRes.ok ? await lRes.json() : null;
+
+      return {
+        metrics,
+        summary,
+        live,
+        connected: Boolean(metrics || live),
+      };
+    } catch {
+      return {
+        metrics: null,
+        summary: [],
+        live: null,
+        connected: false,
+      };
+    }
   },
 };
 

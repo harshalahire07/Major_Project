@@ -26,7 +26,8 @@ class LLMRepairProvider(RepairProvider):
         self.llm_provider = llm_provider
 
     def _build_prompt(self, claim_text: str, evidence: List[RetrievalResultItem]) -> str:
-        evidence_text = "\n\n".join([f"Evidence {i+1}:\n{e.text}" for i, e in enumerate(evidence)])
+        # Keep the top 2 highest-ranked evidence passages to keep repair fast and focused
+        evidence_text = "\n\n".join([f"Evidence {i+1}:\n{e.text}" for i, e in enumerate(evidence[:2])])
         
         return f"""You are a strict factual correction assistant. Your task is to repair the provided claim using ONLY the provided evidence.
 

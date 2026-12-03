@@ -151,8 +151,11 @@ async def submit_query(
             repair_service=repair_service
         )
 
-        # Execute query
+        # Execute query and measure latency
+        import time
+        t_start = time.perf_counter()
         response = await orchestrator.execute_query(request)
+        execution_time_sec = round(time.perf_counter() - t_start, 3)
 
         # Persist query and claims to database
         try:
@@ -162,14 +165,17 @@ async def submit_query(
             claims_data = []
             if hasattr(response, "claims") and response.claims:
                 for c in response.claims:
+                    ovr = getattr(c, "original_verification_result", None)
+                    fvr = getattr(c, "final_verification_result", None)
                     c_dict = {
-                        "claim_id": getattr(c, "claim_id", ""),
+                        "claim_id": str(getattr(c, "claim_id", "")),
                         "original_claim_text": getattr(c, "original_claim_text", ""),
                         "current_claim_text": getattr(c, "current_claim_text", ""),
-                        "initial_status": getattr(c.original_verification_result, "status", "UNVERIFIABLE") if hasattr(c, "original_verification_result") and c.original_verification_result else "UNVERIFIABLE",
-                        "final_status": getattr(c.final_verification_result, "status", "UNVERIFIABLE") if hasattr(c, "final_verification_result") and c.final_verification_result else "UNVERIFIABLE",
+                        "initial_status": getattr(ovr, "status", "UNVERIFIABLE") if ovr else "UNVERIFIABLE",
+                        "final_status": getattr(fvr, "status", "UNVERIFIABLE") if fvr else "UNVERIFIABLE",
                         "repair_status": getattr(c, "repair_status", "NOT_REQUIRED"),
-                        "evidence": getattr(c.final_verification_result, "evidence", []) if hasattr(c, "final_verification_result") and c.final_verification_result else [],
+                        "original_verification_result": ovr,
+                        "evidence": getattr(fvr, "evidence", []) if fvr else [],
                         "repair_history": getattr(c, "repair_history", []),
                     }
                     claims_data.append(c_dict)
@@ -182,6 +188,7 @@ async def submit_query(
                 final_answer=response.final_answer or response.draft_answer or "",
                 model_name=getattr(response, "model_name", settings.llm_model_name),
                 citation_count=len(getattr(response, "used_chunk_ids", [])),
+                execution_time_sec=execution_time_sec,
                 claims_data=claims_data,
             )
         except Exception as persist_err:
