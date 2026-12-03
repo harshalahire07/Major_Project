@@ -115,6 +115,35 @@ class FAISSRetriever(RetrievalProvider):
                 
         return results
 
+    def remove_chunks_by_ids(self, chunk_ids: Sequence[uuid.UUID]) -> int:
+        """Remove chunks by their chunk UUIDs and update the index."""
+        if not chunk_ids or self.index.ntotal == 0:
+            return 0
+
+        target_set = set(chunk_ids)
+        faiss_ids_to_remove = [
+            fid for fid, cid in self._faiss_to_uuid.items() if cid in target_set
+        ]
+
+        if not faiss_ids_to_remove:
+            return 0
+
+        ids_np = np.array(faiss_ids_to_remove, dtype=np.int64)
+        removed_count = self.index.remove_ids(ids_np)
+
+        for fid in faiss_ids_to_remove:
+            self._faiss_to_uuid.pop(fid, None)
+
+        self.save()
+        logger.info("Removed %d vectors from FAISS index", removed_count)
+        return removed_count
+
+    def clear(self) -> None:
+        """Clear all vectors from the index and persist empty state."""
+        self._create_new_index()
+        self.save()
+        logger.info("Cleared FAISS index and mappings.")
+
     def save(self) -> None:
         faiss.write_index(self.index, self.index_path)
         

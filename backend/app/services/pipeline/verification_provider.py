@@ -22,6 +22,8 @@ class VerificationProvider(ABC):
         pass
 
 class NLIVerificationProvider(VerificationProvider):
+    _cached_models: dict = {}
+
     def __init__(self, model_name: str, device: str = None):
         self.model_name = model_name
         
@@ -33,12 +35,21 @@ class NLIVerificationProvider(VerificationProvider):
         else:
             self.device = device
             
-        logger.info(f"Loading NLI model {model_name} on {self.device}")
-        
-        self.tokenizer = AutoTokenizer.from_pretrained(model_name)
-        self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
-        self.model.to(self.device)
-        self.model.eval()
+        cache_key = f"{model_name}:{self.device}"
+        if cache_key in self._cached_models:
+            logger.info(f"Reusing cached NLI model weights for {model_name} on {self.device}")
+            self.tokenizer, self.model = self._cached_models[cache_key]
+        else:
+            logger.info(f"Loading NLI model {model_name} on {self.device}")
+            try:
+                self.tokenizer = AutoTokenizer.from_pretrained(model_name, local_files_only=True)
+                self.model = AutoModelForSequenceClassification.from_pretrained(model_name, local_files_only=True)
+            except Exception:
+                self.tokenizer = AutoTokenizer.from_pretrained(model_name)
+                self.model = AutoModelForSequenceClassification.from_pretrained(model_name)
+            self.model.to(self.device)
+            self.model.eval()
+            self._cached_models[cache_key] = (self.tokenizer, self.model)
         
         # Build label mapping from model config
         self._label_map = {}

@@ -161,6 +161,16 @@ export default function DocumentWorkspace() {
       const resp = await apiClient.submitQuery(text, selectedDocIds, pipelineMode);
       setActiveResponse(resp);
 
+      // Save claims to session storage for the Claims view
+      if (resp.claims && resp.claims.length > 0) {
+        try {
+          const existing = JSON.parse(sessionStorage.getItem("veridoc_session_claims") || "[]");
+          const existingIds = new Set(existing.map((c: any) => c.claim_id));
+          const newClaims = resp.claims.filter((c: any) => !existingIds.has(c.claim_id));
+          sessionStorage.setItem("veridoc_session_claims", JSON.stringify([...newClaims, ...existing]));
+        } catch {}
+      }
+
       const assistantMsg: ChatItem = {
         id: "asst-" + Date.now(),
         role: "assistant",

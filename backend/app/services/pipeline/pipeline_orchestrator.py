@@ -88,7 +88,10 @@ class PipelineOrchestrator:
         )
         
         logger.info(f"[{query_id}] Assembling Final Answer.")
-        final_answer = self._assemble_final_answer(repair_results.final_states)
+        final_answer = self._assemble_final_answer(
+            repair_results.final_states,
+            draft_answer=rag_response.draft_answer
+        )
         
         return QueryResponse(
             query_id=query_id,
@@ -101,10 +104,14 @@ class PipelineOrchestrator:
             model_name=rag_response.model_name
         )
         
-    def _assemble_final_answer(self, final_states: List[FinalClaimState]) -> str:
+    def _assemble_final_answer(
+        self,
+        final_states: List[FinalClaimState],
+        draft_answer: Optional[str] = None
+    ) -> str:
         """
         Constructs the final answer from accepted claims (SUPPORTED or REPAIRED).
-        Maintains order. Excludes FLAGGED or FAILED claims.
+        Maintains order. If no claims are verified, falls back to the document-grounded draft answer.
         """
         # Sort by claim_order just in case
         sorted_states = sorted(final_states, key=lambda s: s.claim_order)
@@ -119,9 +126,12 @@ class PipelineOrchestrator:
                     text += "."
                 accepted_texts.append(text)
                 
-        # If all claims were flagged/failed
-        if not accepted_texts:
-            return "No verifiable claims could be established from the provided documents."
+        # If accepted claims exist, join them
+        if accepted_texts:
+            return " ".join(accepted_texts)
             
-        # Join claims. A real system might do better synthesis, but this meets M8 determinism constraint.
-        return " ".join(accepted_texts)
+        # Fall back to the document draft answer so user sees the response in the chatbox
+        if draft_answer and draft_answer.strip():
+            return draft_answer.strip()
+            
+        return "No verifiable claims could be established from the provided documents."

@@ -159,3 +159,39 @@ async def delete_document(
             },
         )
     return None
+
+
+@router.post("/rebuild-index", status_code=200)
+async def rebuild_vector_index(
+    session: AsyncSession = Depends(get_db_session),
+):
+    """
+    Rebuild the FAISS vector index from all existing chunks in the database.
+    Ensures complete consistency between PostgreSQL and FAISS.
+    """
+    try:
+        from sqlalchemy import select
+        from app.models.document import Chunk
+        from app.services.retrieval.service import RetrievalService
+        
+        stmt = select(Chunk).order_by(Chunk.created_at.asc())
+        result = await session.execute(stmt)
+        all_chunks = result.scalars().all()
+
+        retrieval_service = RetrievalService(session=session)
+        retrieval_service.retriever.clear()
+
+        if all_chunks:
+            retrieval_service.embed_and_index_chunks(all_chunks)
+
+        return {
+            "status": "success",
+            "message": f"Successfully rebuilt FAISS index with {len(all_chunks)} chunks.",
+            "total_chunks": len(all_chunks),
+        }
+    except Exception as e:
+        logger.exception("Failed to rebuild FAISS index: %s", e)
+        return JSONResponse(
+            status_code=500,
+            content={"error": {"code": "REBUILD_FAILED", "message": f"Failed to rebuild index: {str(e)}"}},
+        )

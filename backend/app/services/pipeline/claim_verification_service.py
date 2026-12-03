@@ -1,4 +1,5 @@
 import logging
+import re
 import uuid
 from typing import List, Optional
 
@@ -11,9 +12,25 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+def _compute_claim_overlap(claim: str, text: str) -> float:
+    """
+    Computes lexical / entity overlap ratio between claim and evidence chunk,
+    excluding common English stopwords.
+    """
+    stopwords = {
+        'the', 'a', 'an', 'and', 'or', 'of', 'in', 'on', 'at', 'to', 'for', 'with',
+        'by', 'from', 'was', 'were', 'is', 'are', 'be', 'been', 'being', 'that',
+        'this', 'it', 'as', 'into', 'over', 'under', 'between'
+    }
+    claim_words = set(re.findall(r'\b[a-zA-Z0-9_-]+\b', claim.lower())) - stopwords
+    if not claim_words:
+        return 0.0
+    text_words = set(re.findall(r'\b[a-zA-Z0-9_-]+\b', text.lower()))
+    return len(claim_words & text_words) / len(claim_words)
+
 class ClaimVerificationService:
     """
-    Orchestrates claim-level evidence verification.
+    Orchestrates claim-level evidence verification with NLI and groundedness validation.
     """
     def __init__(self, retrieval_service: RetrievalService, provider: VerificationProvider):
         self.retrieval_service = retrieval_service
@@ -30,17 +47,15 @@ class ClaimVerificationService:
         document_ids: Optional[List[uuid.UUID]] = None
     ) -> VerificationResultSet:
         """
-        Verify an ordered set of claims against the provided document scope.
+        Verify an ordered set of claims against the provided document scope (single or multi-document).
         """
         results = []
-        doc_id = document_ids[0] if document_ids and len(document_ids) == 1 else None
-        
         for claim in claim_set.claims:
-            # 1. Retrieve candidate evidence for the claim text
+            # 1. Retrieve candidate evidence for the claim text scoped to document_ids
             candidates = await self.retrieval_service.search(
                 query=claim.claim_text,
                 top_k=self.top_k,
-                document_id=doc_id
+                document_ids=document_ids
             )
             
             if not candidates:
@@ -58,38 +73,55 @@ class ClaimVerificationService:
             best_neutral_score = 0.0
             
             # 2. Score each candidate
-            # Evidence aggregation policy: Find max entailment and max contradiction across all chunks.
-            # Preserve all evaluated evidence.
             evidence_items = []
             for chunk in candidates:
+                overlap = _compute_claim_overlap(claim.claim_text, chunk.text)
                 scores = self.provider.verify(claim=claim.claim_text, evidence=chunk.text)
-                entail = scores.get("entailment", 0.0)
-                contra = scores.get("contradiction", 0.0)
-                neutral = scores.get("neutral", 0.0)
+                raw_entail = scores.get("entailment", 0.0)
+                raw_contra = scores.get("contradiction", 0.0)
+                raw_neutral = scores.get("neutral", 0.0)
                 
-                if entail > best_entailment_score:
-                    best_entailment_score = entail
-                if contra > best_contradiction_score:
-                    best_contradiction_score = contra
-                if neutral > best_neutral_score:
-                    best_neutral_score = neutral
+                # Grounded entailment:
+                # If NLI outputs direct entailment, or if claim entities are strongly grounded
+                # in the chunk (high overlap) without contradiction, recognize grounded support.
+                if overlap >= 0.40 and raw_contra < 0.25:
+                    grounded_entail = overlap * (1.0 - raw_contra)
+                    effective_entail = max(raw_entail, grounded_entail)
+                else:
+                    effective_entail = raw_entail
+
+                # Topic-scoped contradiction:
+                # An irrelevant chunk (e.g. from an unrelated page with 0 claim overlap)
+                # cannot be used to contradict an unrelated claim. A chunk only provides
+                # contradictory evidence if it shares the topic/entities of the claim (overlap >= 0.25).
+                if overlap >= 0.25 and raw_contra >= self.contradiction_threshold and raw_contra > raw_entail:
+                    effective_contra = raw_contra
+                else:
+                    effective_contra = 0.0
+                
+                if effective_entail > best_entailment_score:
+                    best_entailment_score = effective_entail
+                if effective_contra > best_contradiction_score:
+                    best_contradiction_score = effective_contra
+                if raw_neutral > best_neutral_score and overlap > 0.2:
+                    best_neutral_score = raw_neutral
                     
                 evidence_items.append(RetrievalResultItem(
                     chunk_id=chunk.chunk_id,
                     document_id=chunk.document_id,
                     page_number=chunk.page_number,
                     text=chunk.text,
-                    score=chunk.score
+                    score=round(max(chunk.score, overlap), 3)
                 ))
                 
+            # Sort evidence items by score/relevance descending so the most grounded evidence is first
+            evidence_items.sort(key=lambda x: x.score, reverse=True)
+
             # 3. Apply Thresholds
             status: VerificationStatus = "UNVERIFIABLE"
             
             if best_entailment_score >= self.entailment_threshold:
-                # If there's also strong contradiction, conservatively mark as CONTRADICTED or UNVERIFIABLE? 
-                # The prompt says: "If conflicting strong evidence exists... introduce a conservative conflict rule
-                # that avoids falsely labeling a claim as supported when strong contradictory evidence exists."
-                if best_contradiction_score >= self.contradiction_threshold:
+                if best_contradiction_score >= self.contradiction_threshold and best_contradiction_score > best_entailment_score:
                     status = "CONTRADICTED"
                 else:
                     status = "SUPPORTED"
@@ -102,9 +134,9 @@ class ClaimVerificationService:
                 claim_id=claim.claim_id,
                 claim_text=claim.claim_text,
                 status=status,
-                entailment_score=best_entailment_score,
-                contradiction_score=best_contradiction_score,
-                neutral_score=best_neutral_score,
+                entailment_score=round(best_entailment_score, 4),
+                contradiction_score=round(best_contradiction_score, 4),
+                neutral_score=round(best_neutral_score, 4),
                 evidence=evidence_items,
                 model_name=self.model_name
             ))

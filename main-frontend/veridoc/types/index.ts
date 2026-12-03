@@ -61,6 +61,7 @@ export interface DocumentSummary {
   filename: string;
   page_count: number;
   status: string;
+  error_message?: string | null;
   created_at: string;
 }
 

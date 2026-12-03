@@ -38,7 +38,6 @@ class ClaimRepairService:
     ) -> ClaimRepairResultSet:
         
         final_states = []
-        doc_id = document_ids[0] if document_ids and len(document_ids) == 1 else None
         
         # Map original claims and verification results
         claims_map = {c.claim_id: c for c in claim_set.claims}
@@ -64,7 +63,7 @@ class ClaimRepairService:
                 new_evidence = await self.retrieval_service.search(
                     query=claim.claim_text,
                     top_k=self.additional_top_k,
-                    document_id=doc_id
+                    document_ids=document_ids
                 )
                 
                 if not new_evidence:
@@ -151,6 +150,14 @@ class ClaimRepairService:
                         document_ids=document_ids
                     )
                     re_vr = re_vr_set.results[0]
+
+                    # Apply calibrated repair threshold if scores are present
+                    repair_threshold = getattr(settings, "repair_entailment_threshold", 0.60)
+                    if (re_vr.entailment_score is not None and 
+                        re_vr.contradiction_score is not None and
+                        re_vr.entailment_score >= repair_threshold and 
+                        re_vr.contradiction_score < self.verification_service.contradiction_threshold):
+                        re_vr.status = "SUPPORTED"
                     
                     repair_history.append(RepairAttempt(
                         iteration=attempt,

@@ -26,12 +26,13 @@ class ChunkingService:
         self._doc_repo = DocumentRepository(session)
         self._strategy = strategy or TiktokenChunker()
 
-    async def chunk_document(self, document_id: uuid.UUID) -> Sequence[Chunk]:
+    async def chunk_document(self, document_id: uuid.UUID, document: Document | None = None) -> Sequence[Chunk]:
         """
-        Loads a document's pages, chunks them using the strategy,
+        Loads a document's pages (or uses provided document), chunks them using the strategy,
         persists the chunks to the database, and returns them.
         """
-        document = await self._doc_repo.get_by_id(document_id, load_pages=True)
+        if document is None:
+            document = await self._doc_repo.get_by_id(document_id, load_pages=True)
         if not document:
             raise ValueError(f"Document {document_id} not found")
 

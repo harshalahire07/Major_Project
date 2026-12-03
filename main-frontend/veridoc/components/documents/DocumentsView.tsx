@@ -86,7 +86,21 @@ export default function DocumentsView() {
           </p>
         </div>
 
-        <div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={async () => {
+              try {
+                const res = await apiClient.rebuildIndex();
+                alert(res.message);
+              } catch (e: any) {
+                alert("Failed to rebuild index: " + (e.message || "Error"));
+              }
+            }}
+            className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold shadow-xs transition-all"
+            title="Rebuild FAISS index from stored database chunks"
+          >
+            <span>Rebuild Index</span>
+          </button>
           <input
             type="file"
             ref={fileInputRef}
@@ -167,9 +181,20 @@ export default function DocumentsView() {
                     </td>
                     <td className="py-4 px-4 font-mono text-[11px]">{doc.page_count} pages</td>
                     <td className="py-4 px-4">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800">
-                        {doc.status}
-                      </span>
+                      {doc.status === "ready" || doc.status === "processed" ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60 dark:border-emerald-800">
+                          {doc.status}
+                        </span>
+                      ) : doc.status === "failed" ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200/60 dark:border-rose-800" title={doc.error_message || "Failed"}>
+                          FAILED
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800 flex items-center gap-1 w-fit">
+                          <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                          <span>{doc.status}</span>
+                        </span>
+                      )}
                     </td>
                     <td className="py-4 px-4 text-[11px] text-slate-400">
                       {new Date(doc.created_at).toLocaleDateString()}

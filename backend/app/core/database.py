@@ -1,3 +1,6 @@
+import logging
+import socket
+from pathlib import Path
 from collections.abc import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import (
@@ -10,18 +13,47 @@ from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import settings
 
+logger = logging.getLogger(__name__)
+
 # Lazy initialization — engine is created on first use, not at import time.
-# This allows the app to start and serve the health endpoint without
-# a running PostgreSQL instance.
+# If PostgreSQL is not reachable, gracefully falls back to local SQLite so
+# the application functions out-of-the-box without requiring a running PostgreSQL service.
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None
+
+
+def _is_pg_reachable(host: str, port: int) -> bool:
+    """Quick probe to test if PostgreSQL server is actively listening."""
+    try:
+        sock = socket.create_connection((host, port), timeout=0.6)
+        sock.close()
+        return True
+    except OSError:
+        return False
 
 
 def get_engine() -> AsyncEngine:
     global _engine
     if _engine is None:
+        db_url = settings.database_url
+        if db_url.startswith("postgresql"):
+            if not _is_pg_reachable(settings.database_host, settings.database_port):
+                data_dir = Path("data")
+                data_dir.mkdir(parents=True, exist_ok=True)
+                sqlite_path = (data_dir / "veridoc.db").resolve()
+                sqlite_url = f"sqlite+aiosqlite:///{sqlite_path.as_posix()}"
+                logger.warning(
+                    "PostgreSQL is not reachable at %s:%s. Gracefully falling back to local SQLite: %s",
+                    settings.database_host, settings.database_port, sqlite_path
+                )
+                _engine = create_async_engine(
+                    sqlite_url,
+                    echo=settings.app_debug,
+                )
+                return _engine
+
         _engine = create_async_engine(
-            settings.database_url,
+            db_url,
             echo=settings.app_debug,
             pool_pre_ping=True,
         )

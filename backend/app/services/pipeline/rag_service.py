@@ -24,16 +24,20 @@ class RAGService:
     async def generate_answer(self, query: str, document_ids: List[uuid.UUID] | None = None, top_k: int = 5) -> RAGResponse:
         """
         Orchestrates the Retrieval-Augmented Generation pipeline.
+        Supports single-document, multi-document, or unconstrained retrieval.
         """
-        # 1. Retrieve chunks. (For MVP, we support scoping to a single document_id via the API)
-        # If document_ids has exactly one, pass it. Otherwise, pass None.
-        doc_id = document_ids[0] if document_ids and len(document_ids) == 1 else None
-        
-        retrieved_chunks = await self.retrieval_service.search(
-            query=query,
-            top_k=top_k,
-            document_id=doc_id
-        )
+        if document_ids and len(document_ids) == 1:
+            retrieved_chunks = await self.retrieval_service.search(
+                query=query,
+                top_k=top_k,
+                document_id=document_ids[0]
+            )
+        else:
+            retrieved_chunks = await self.retrieval_service.search(
+                query=query,
+                top_k=top_k,
+                document_ids=document_ids
+            )
 
         # 2. No-evidence behavior
         if not retrieved_chunks:

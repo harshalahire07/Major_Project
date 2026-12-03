@@ -67,18 +67,19 @@ class DocumentService:
             file_path=str(file_path),
             file_size_bytes=len(content),
             page_count=0,
-            status="processing",
+            status="extracting",
             pages=[],
         )
         await self._repo.create(document)
 
         try:
             pages_data = self._processor.extract(str(file_path))
-        except ValueError:
+        except Exception as e:
             document.status = "failed"
-            document.error_message = "Failed to extract text from PDF"
+            document.error_message = f"Text extraction failed: {str(e)}"
             self._cleanup_file(file_path, doc_dir)
-            raise
+            await self._session.flush()
+            raise ValueError(f"EXTRACTION_FAILED:Failed to extract text from PDF: {str(e)}")
 
         document.page_count = len(pages_data)
         for ep in pages_data:
@@ -88,11 +89,37 @@ class DocumentService:
                 text_content=ep.text,
                 text_length=len(ep.text),
             ))
-        document.status = "processed"
+        document.status = "chunking"
+        await self._session.flush()
 
-        logger.info(
-            "Document %s processed: %d pages", doc_id, document.page_count,
-        )
+        try:
+            # Chunk document using in-memory document with extracted pages
+            from app.services.chunking.service import ChunkingService
+            chunking_service = ChunkingService(self._session)
+            chunks = await chunking_service.chunk_document(doc_id, document=document)
+
+            document.status = "embedding"
+            await self._session.flush()
+
+            if chunks:
+                from app.services.retrieval.service import RetrievalService
+                retrieval_service = RetrievalService(self._session)
+                retrieval_service.embed_and_index_chunks(chunks)
+
+            document.status = "processed"
+            await self._session.flush()
+            logger.info(
+                "Document %s fully ingested and indexed: %d pages, %d chunks",
+                doc_id,
+                document.page_count,
+                len(chunks) if chunks else 0,
+            )
+        except Exception as e:
+            logger.exception("Failed to chunk or index document %s: %s", doc_id, e)
+            document.status = "failed"
+            document.error_message = f"Indexing failed: {str(e)}"
+            await self._session.flush()
+
         return document
 
     async def get_document(self, document_id: uuid.UUID) -> Document | None:
@@ -107,6 +134,19 @@ class DocumentService:
         doc = await self._repo.get_by_id(document_id)
         if not doc:
             return False
+
+        # Remove chunks from FAISS vector index
+        try:
+            from app.repositories.chunk import ChunkRepository
+            from app.services.retrieval.service import RetrievalService
+            chunk_repo = ChunkRepository(self._session)
+            chunks = await chunk_repo.get_chunks_for_document(document_id)
+            if chunks:
+                retrieval_service = RetrievalService(self._session)
+                retrieval_service.retriever.remove_chunks_by_ids([c.id for c in chunks])
+        except Exception as e:
+            logger.warning("Failed to remove vectors for document %s: %s", document_id, e)
+
         if doc.file_path:
             self._cleanup_file(Path(doc.file_path), Path(doc.file_path).parent)
         return await self._repo.delete(document_id)

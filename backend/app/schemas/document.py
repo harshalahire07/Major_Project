@@ -28,6 +28,7 @@ class DocumentSummary(BaseModel):
     filename: str
     page_count: int
     status: str
+    error_message: str | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)

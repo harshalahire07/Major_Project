@@ -1,292 +1,244 @@
-# System Architecture
+# System Architecture — VeriDoc
 
-## 1. Architecture Overview
+## 1. Executive Summary
 
-The system follows a **modular monolith** architecture. All components are deployed as a single backend application, but are organized into well-defined modules with explicit boundaries. This allows future extraction into separate services if needed, without requiring a microservices overhead during development.
+**VeriDoc** is an evidence-grounded AI system designed for high-stakes document question answering, claim-level hallucination detection, and targeted evidence-grounded claim repair.
+
+Unlike standard Retrieval-Augmented Generation (RAG) architectures that generate answers without post-hoc verification, VeriDoc treats generated text as a provisional hypothesis. It breaks answers down into atomic propositions, independently retrieves supporting or refuting context for each proposition, runs bidirectional Natural Language Inference (NLI) classification, and executes bounded, calibrated repair on contradicted or unsupported claims before finalizing the answer.
 
 ```mermaid
 graph TB
-    subgraph "Frontend"
-        UI[React + TypeScript + Vite]
+    subgraph "Frontend — Next.js 15 (App Router)"
+        UI["Landing Page / Workspace / Claims / Comparison / Documents / Workbench"]
+        Client["Typed API Client (lib/api-client.ts)"]
+        State["Session State Sync (sessionStorage + Zustand/Hooks)"]
+        UI --> Client
+        UI --> State
     end
 
-    subgraph "Backend — FastAPI"
-        API[API Layer]
-        SVC[Service Layer]
-        REPO[Repository Layer]
-        CORE[Core — Config, DB, Logging]
+    subgraph "Backend — FastAPI (Modular Monolith)"
+        API["FastAPI REST Routing (app/api/v1/)"]
+        Lifespan["FastAPI Lifespan Startup / Shutdown"]
+        Registry["ModelRegistry Singleton Manager (app/core/model_registry.py)"]
+        DocSvc["DocumentService (app/services/documents/)"]
+        ChunkSvc["ChunkingService (app/services/chunking/)"]
+        RetSvc["RetrievalService (app/services/retrieval/)"]
+        RAG["RAGService (app/services/pipeline/rag_service.py)"]
+        Decomp["ClaimDecompositionService (app/services/pipeline/)"]
+        NLI["ClaimVerificationService (app/services/pipeline/)"]
+        Repair["ClaimRepairService (app/services/pipeline/)"]
+        Repo["QueryRepository (app/repositories/query.py)"]
     end
 
-    subgraph "Data Stores"
-        PG[(PostgreSQL)]
-        FAISS_IDX[(FAISS Index)]
-        FS[(File System)]
+    subgraph "AI & ML Inference Engines"
+        OLLAMA["Ollama (Qwen3-4B-Instruct-2507)"]
+        BGE["SentenceTransformers (BAAI/bge-small-en-v1.5)"]
+        DEBERTA["Cross-Encoder (cross-encoder/nli-deberta-v3-small)"]
     end
 
-    subgraph "AI Runtimes"
-        OLLAMA[Ollama — Qwen3-4B]
-        EMB[Sentence Transformers — BGE-small]
-        NLI[NLI Model]
+    subgraph "Storage & Index Layer"
+        PG[("PostgreSQL (Asyncpg + SQLAlchemy ORM)")]
+        FAISS_IDX[("FAISS Index (IndexFlatIP + L2 Normalization)")]
+        FS[("Local File System (data/documents/)")]
     end
 
-    UI -->|HTTP/REST| API
-    API --> SVC
-    SVC --> REPO
-    SVC --> OLLAMA
-    SVC --> EMB
-    SVC --> NLI
-    REPO --> PG
-    SVC --> FAISS_IDX
-    SVC --> FS
-    CORE --> PG
+    Client -->|HTTP / JSON| API
+    Lifespan --> Registry
+    Registry --> BGE
+    Registry --> FAISS_IDX
+    Registry --> DEBERTA
+    API --> DocSvc
+    API --> RAG
+    API --> Repo
+    DocSvc --> ChunkSvc
+    DocSvc --> RetSvc
+    DocSvc --> FS
+    DocSvc --> PG
+    RAG --> RetSvc
+    RAG --> OLLAMA
+    RAG --> Decomp
+    Decomp --> OLLAMA
+    RAG --> NLI
+    NLI --> DEBERTA
+    NLI --> RetSvc
+    RAG --> Repair
+    Repair --> OLLAMA
+    Repair --> NLI
+    RAG --> Repo
+    Repo --> PG
+    RetSvc --> Registry
 ```
 
-## 2. Backend Layer Responsibilities
+---
+
+## 2. Layer Responsibilities & Module Organization
+
+The backend follows a strict **modular monolith** architecture with clean layer separation:
 
 | Layer | Package | Responsibility |
-|-------|---------|----------------|
-| **API** | `app.api` | HTTP route handlers. Request validation, response serialization. No business logic. |
-| **Schemas** | `app.schemas` | Pydantic models for request/response contracts and internal data transfer. |
-| **Services** | `app.services` | Business logic and pipeline orchestration. Coordinates between models, repositories, and external runtimes. |
-| **Repositories** | `app.repositories` | Data access. All database queries are isolated here. |
-| **Models** | `app.models` | SQLAlchemy ORM model definitions. |
-| **Core** | `app.core` | Configuration, database engine, logging, shared utilities. |
+|---|---|---|
+| **API** | `app.api.v1` | HTTP routing, request parsing, response serialization, status codes. No direct database access or heavy business logic. |
+| **Core** | `app.core` | System settings (`config.py`), database session lifecycle (`database.py`), logging (`logging.py`), and AI singletons (`model_registry.py`). |
+| **Schemas** | `app.schemas` & `app.api.schemas` | Pydantic v2 schemas defining domain models, API requests/responses, and internal pipeline contracts. |
+| **Models** | `app.models` | SQLAlchemy 2.0 ORM entities mapping to relational tables (documents, pages, chunks, queries, answers, claims, verifications, repairs). |
+| **Repositories** | `app.repositories` | Isolated database query operations with atomic transaction handling. |
+| **Services** | `app.services` | Core business logic, document chunking, vector indexing, AI pipeline orchestration, claim verification, and repair algorithms. |
 
-### Layer Dependencies
-
+### Dependency Rule
 ```
-API → Schemas, Services
-Services → Schemas, Repositories, Models, Core, AI Providers
+API Layer → Services, Schemas
+Services → Repositories, Schemas, Core, Model Registry
 Repositories → Models, Core
 Models → Core (Base)
 ```
+No circular dependencies exist. Repositories never import Services, and Services never import HTTP handlers.
 
-Services never import from API. Repositories never import from Services. Models never import from Repositories.
+---
 
-## 3. Service Boundaries (Planned)
+## 3. Core AI/ML Components & Singleton Lifecycle
 
-Each service module encapsulates a distinct capability. Services communicate through Python function calls within the monolith. Each service defines an interface (abstract base class) and at least one concrete implementation.
+### 3.1 ModelRegistry (`backend/app/core/model_registry.py`)
+To prevent GPU memory leaks and redundant reloading of neural network weights across HTTP queries, all heavy AI models are managed via a thread-safe singleton registry initialized during FastAPI application lifespan:
 
-| Service | Responsibility | Key Interfaces |
-|---------|---------------|----------------|
-| `documents` | PDF upload, text extraction, page metadata preservation. | `DocumentProcessor` |
-| `chunking` | Page-boundary-respecting text chunking (chunks do not cross page breaks for MVP). Configurable strategy. | `ChunkingStrategy` |
-| `embeddings` | Text embedding via sentence transformers. Model-agnostic. | `EmbeddingProvider` |
-| `retrieval` | Vector similarity search. Backend-agnostic (FAISS initially). | `RetrievalProvider` |
-| `llm` | Text generation. Provider-agnostic (Ollama initially). | `LLMProvider` (implemented) |
-| `claims` | Claim decomposition from generated text. | `ClaimDecomposer` |
-| `verification` | NLI-based claim–evidence verification. | `VerificationProvider` |
-| `repair` | Targeted evidence-grounded repair of problematic claims. | `RepairStrategy` |
-| `pipeline` | End-to-end orchestration: query → retrieval → generation → verification → repair → response. | `PipelineOrchestrator` |
+1. **Embedding Provider (`SentenceTransformerEmbedder`)**:
+   - Model: `BAAI/bge-small-en-v1.5`
+   - Embedding Dimension: 384
+   - Normalization: $L_2$ unit normalization applied to all chunk and query vectors.
+   - Device: Automatic CUDA acceleration if available, falling back to CPU.
+2. **Vector Index (`FAISSRetriever`)**:
+   - Underlying Index: `faiss.IndexFlatIP` (Inner Product on normalized vectors $\equiv$ exact Cosine Similarity).
+   - In-memory index with automatic persistence to `data/faiss/index.faiss` and ID-to-chunk metadata mapping in `data/faiss/metadata.json`.
+3. **NLI Verification Provider (`NLIVerificationProvider`)**:
+   - Model: `cross-encoder/nli-deberta-v3-small`
+   - Task: Sequence-pair classification `(premise = evidence, hypothesis = claim)`.
+   - Output Logits: Softmax-normalized into `[entailment, neutral, contradiction]`.
+   - Singleton Caching: Class-level and registry-level caching prevents re-instantiating the Hugging Face transformer pipeline.
+4. **LLM Provider (`OllamaQwenProvider`)**:
+   - Model: `qwen3:4b-instruct-2507`
+   - Interface: Local REST client targeting Ollama API (`/api/generate`).
 
-> **Note:** These service modules will be created incrementally as each milestone requires them. Empty placeholder modules are not created preemptively.
+---
 
-## 4. AI Pipeline Data Flow
+## 4. End-to-End Pipelines
 
-```mermaid
-flowchart TD
-    A[User Question] --> B[Retrieval Service]
-    B -->|Top-K chunks with page metadata| C[LLM Service]
-    C -->|Draft answer| D[Claims Service]
-    D -->|Atomic claims| E[Evidence Retrieval]
-    E -->|Claim–evidence pairs| F[Verification Service]
-    F -->|Classified claims| G{All Supported?}
-    G -->|Yes| H[Final Answer + Citations]
-    G -->|No| I{Contradicted or Unverifiable?}
-    I -->|Contradicted| J[Repair Service]
-    J -->|Repaired claims| K[Re-Verification]
-    K -->|Re-classified claims| H
-    I -->|Unverifiable| L[Additional Evidence Retrieval]
-    L -->|Still unverifiable| M[Flag as Unverifiable]
-    L -->|Evidence found| F
-    M --> H
-
-    style G fill:#f9f,stroke:#333
-    style H fill:#9f9,stroke:#333
-```
-
-### Stage Details
-
-| Stage | Input | Output | Model/Component |
-|-------|-------|--------|-----------------|
-| Retrieval | User question | Top-K chunks with page metadata | FAISS + BGE-small embeddings |
-| Generation | Question + retrieved chunks | Draft answer text | Qwen3-4B via Ollama |
-| Claim Decomposition | Draft answer | List of atomic claims | Qwen3-4B (structured prompt) |
-| Evidence Retrieval | Each atomic claim | Relevant evidence passages per claim | FAISS + BGE-small |
-| Verification | Claim–evidence pairs | Label per claim: supported / contradicted / unverifiable | Dedicated NLI model |
-| Repair | Contradicted claims + evidence | Repaired claim text | Qwen3-4B (evidence-constrained prompt) |
-| Unverifiable Handling | Unverifiable claims | Additional evidence retrieval; flag if still unverifiable | FAISS + BGE-small; no fabrication |
-| Re-Verification | Repaired claim–evidence pairs | Label per repaired claim | Dedicated NLI model |
-| Assembly | All verified/repaired claims + evidence | Final answer with per-claim citations | Deterministic assembly |
-
-## 5. Model Abstraction Strategy
-
-All AI models are accessed through abstract interfaces. The application depends on the interface, not on a specific model or runtime.
-
-```mermaid
-classDiagram
-    class LLMProvider {
-        <<abstract>>
-        +generate(prompt, **kwargs) LLMResponse
-        +is_available() bool
-    }
-
-    class EmbeddingProvider {
-        <<abstract>>
-        +embed(texts) list~list~float~~
-        +embed_query(text) list~float~
-    }
-
-    class VerificationProvider {
-        <<abstract>>
-        +verify(claim, evidence) VerificationResult
-    }
-
-    class RetrievalProvider {
-        <<abstract>>
-        +search(query, top_k) list~RetrievalResult~
-        +add_documents(chunks)
-    }
-
-    class OllamaProvider {
-        +generate(prompt, **kwargs) LLMResponse
-        +is_available() bool
-    }
-
-    class SentenceTransformerEmbedder {
-        +embed(texts) list~list~float~~
-        +embed_query(text) list~float~
-    }
-
-    class FAISSRetriever {
-        +search(query, top_k) list~RetrievalResult~
-        +add_documents(chunks)
-    }
-
-    LLMProvider <|-- OllamaProvider
-    EmbeddingProvider <|-- SentenceTransformerEmbedder
-    RetrievalProvider <|-- FAISSRetriever
-```
-
-This design allows:
-- Swapping Ollama for another LLM runtime (llama.cpp, vLLM, remote API) by implementing `LLMProvider`.
-- Swapping BGE-small for another embedding model by implementing `EmbeddingProvider`.
-- Swapping FAISS for another vector store (pgvector, Chroma) by implementing `RetrievalProvider`.
-- Swapping the NLI model by implementing `VerificationProvider`.
-
-## 6. Failure Handling
-
-| Failure | Handling Strategy |
-|---------|-------------------|
-| Ollama unavailable | Health check detects unavailability. Generation requests return a clear error. System does not crash. |
-| NLI model unavailable | Verification returns an error status. Claims are not silently marked as supported. |
-| PDF extraction failure | Return error with filename. Do not silently skip pages. |
-| FAISS index not found | Return error indicating no documents are indexed. |
-| Database connection failure | Lazy engine initialization. Health endpoint remains available without database. |
-| Claim decomposition produces no claims | Return the draft answer flagged as "unverified". |
-| Repair introduces new unsupported claims | Re-verification catches new issues. Pipeline caps repair iterations to prevent loops. |
-
-## 7. Scalability Considerations
-
-The MVP targets single-user, small-document-collection scenarios. The architecture supports future scaling:
-
-| Concern | MVP Approach | Future Path |
-|---------|-------------|-------------|
-| Vector store | In-process FAISS | pgvector or managed vector database |
-| Document Scoping | Post-retrieval DB filtering (10x over-fetch from FAISS) | Advanced IDSelectorBatch or pgvector metadata filtering |
-| LLM serving | Local Ollama on RTX 2050 (4 GB VRAM) | Dedicated GPU server or cloud inference |
-| Document storage | Local filesystem | Object storage (S3-compatible) |
-| Concurrency | Single worker process | Multiple workers; async I/O throughout |
-| Pipeline execution | Synchronous orchestration | Task queue (Celery/similar) for long pipelines |
-| Model memory | Sequential loading or CPU/GPU separation (4 GB VRAM constraint) | Dedicated GPU with sufficient VRAM for concurrent loading |
-
-## 8. Request Lifecycle (Question Answering)
+### 4.1 Document Ingestion Pipeline (`POST /api/v1/documents`)
+Documents uploaded to the system undergo automatic, synchronous end-to-end processing:
 
 ```mermaid
 sequenceDiagram
-    actor User
-    participant UI as Frontend
-    participant API as API Layer
-    participant Pipeline as Pipeline Service
-    participant Retrieval as Retrieval Service
-    participant LLM as LLM Service
-    participant Claims as Claims Service
-    participant Verify as Verification Service
-    participant Repair as Repair Service
+    autonumber
+    actor Client
+    participant API as Documents API
+    participant DocSvc as DocumentService
+    participant ChunkSvc as ChunkingService
+    participant Registry as ModelRegistry
+    participant FAISS as FAISSRetriever
     participant DB as PostgreSQL
 
-    User->>UI: Submit question
-    UI->>API: POST /api/v1/queries
-    API->>Pipeline: execute(question, document_id)
-    Pipeline->>Retrieval: search(question, top_k)
-    Retrieval-->>Pipeline: chunks with page metadata
-    Pipeline->>LLM: generate(question, chunks)
-    LLM-->>Pipeline: draft answer
-    Pipeline->>Claims: decompose(draft_answer)
-    Claims-->>Pipeline: atomic claims
-    loop For each claim
-        Pipeline->>Retrieval: search(claim, top_k)
-        Retrieval-->>Pipeline: evidence passages
-        Pipeline->>Verify: verify(claim, evidence)
-        Verify-->>Pipeline: supported | contradicted | unverifiable
-    end
-    alt Has contradicted claims
-        Pipeline->>Repair: repair(contradicted_claims, evidence)
-        Repair-->>Pipeline: repaired claims
-        loop For each repaired claim
-            Pipeline->>Verify: verify(repaired_claim, evidence)
-            Verify-->>Pipeline: verification result
-        end
-    end
-    alt Has unverifiable claims
-        Pipeline->>Retrieval: search(unverifiable_claim, expanded_top_k)
-        Retrieval-->>Pipeline: additional evidence
-        Pipeline->>Verify: verify(claim, additional_evidence)
-        Verify-->>Pipeline: updated classification
-        Note over Pipeline: If still unverifiable, flag without fabrication
-    end
-    Pipeline->>DB: persist pipeline run
-    Pipeline-->>API: final answer + citations
-    API-->>UI: JSON response
-    UI-->>User: Display answer with evidence
+    Client->>API: POST /api/v1/documents (PDF file)
+    API->>DocSvc: upload(file)
+    DocSvc->>DocSvc: Validate MIME & compute SHA-256
+    DocSvc->>DB: Check for duplicate SHA-256 hash
+    DocSvc->>DocSvc: Extract pages & text via PyMuPDF (fitz)
+    DocSvc->>DB: Persist Document (status = 'chunking') & DocumentPage records
+    DocSvc->>ChunkSvc: chunk_document(document, pages)
+    ChunkSvc->>ChunkSvc: Generate page-boundary-respecting chunks (token-bounded)
+    DocSvc->>DB: Persist DocumentChunk records (status = 'embedding')
+    DocSvc->>Registry: get_embedding_provider()
+    DocSvc->>Registry: get_retrieval_provider()
+    DocSvc->>FAISS: add_chunks(chunks) [Compute BGE embeddings + IndexFlatIP insert]
+    DocSvc->>DB: Update status to 'processed'
+    DocSvc-->>API: DocumentSummary response
+    API-->>Client: 201 Created (document ready for search)
 ```
 
-## 9. Document Upload Lifecycle
+**Index Maintenance:**
+- **Document Deletion (`DELETE /api/v1/documents/{id}`)**: Automatically calls `FAISSRetriever.remove_chunks_by_ids()` to prune vector index slots and synchronize storage.
+- **Index Rebuild (`POST /api/v1/documents/rebuild-index`)**: Reads all persisted database chunks and rebuilds the FAISS vector index from scratch in the event of index corruption or disk migration.
+
+---
+
+### 4.2 Query, Verification & Repair Pipeline (`POST /api/v1/queries`)
 
 ```mermaid
 sequenceDiagram
-    actor User
-    participant UI as Frontend
-    participant API as API Layer
-    participant DocSvc as Document Service
-    participant ChunkSvc as Chunking Service
-    participant EmbSvc as Embedding Service
-    participant RetSvc as Retrieval Service
+    autonumber
+    actor Client
+    participant API as Queries API
+    participant RAG as RAGService
+    participant Ret as RetrievalService
+    participant LLM as OllamaQwenProvider
+    participant Decomp as ClaimDecompositionService
+    participant NLI as ClaimVerificationService
+    participant Repair as ClaimRepairService
+    participant Repo as QueryRepository
     participant DB as PostgreSQL
 
-    User->>UI: Upload PDF
-    UI->>API: POST /api/v1/documents (multipart)
-    API->>DocSvc: process(file)
-    DocSvc->>DocSvc: Extract text + page metadata
-    DocSvc->>DB: Save document record
-    DocSvc->>ChunkSvc: chunk(pages)
-    ChunkSvc-->>DocSvc: chunks with page references
-    DocSvc->>DB: Save chunk records
-    DocSvc->>EmbSvc: embed(chunks)
-    EmbSvc-->>DocSvc: embeddings
-    DocSvc->>RetSvc: index(chunks, embeddings)
-    RetSvc-->>DocSvc: indexed
-    DocSvc-->>API: document metadata
-    API-->>UI: 201 Created
-    UI-->>User: Upload confirmation
+    Client->>API: POST /api/v1/queries {question, document_ids}
+    API->>RAG: generate_answer(query, document_ids)
+    RAG->>Ret: search(query, top_k=5, document_ids)
+    Ret-->>RAG: candidate evidence chunks (with page numbers)
+    RAG->>LLM: generate_grounded_answer(query, context)
+    LLM-->>RAG: draft_answer
+    RAG->>Decomp: decompose(draft_answer)
+    Decomp->>LLM: prompt_claim_extraction(draft_answer)
+    LLM-->>Decomp: list of atomic claims
+    loop For each atomic claim
+        RAG->>NLI: verify_claim(claim, document_ids)
+        NLI->>Ret: search(claim, top_k=3, document_ids)
+        NLI->>NLI: evaluate cross-encoder DeBERTa NLI
+        NLI-->>RAG: VerificationResult (supported / contradicted / unverifiable)
+    end
+    alt Any claim is CONTRADICTED or UNVERIFIABLE
+        RAG->>Repair: repair_claims(claims, verifications, document_ids)
+        Repair->>LLM: generate_repaired_claim(claim, evidence)
+        Repair->>NLI: mandatory re-verification of repaired claim
+        Note over Repair,NLI: Calibrated threshold: Entailment >= 0.60, Contradiction <= 0.20
+        Repair-->>RAG: RepairedClaimsResult (with repair history)
+    end
+    RAG->>RAG: synthesize final answer with inline page citations
+    RAG->>Repo: save_query_execution(...)
+    Repo->>DB: Atomic transaction with savepoint isolation (Query, Answer, Claims, Verifications, Repairs)
+    RAG-->>API: QueryResponse
+    API-->>Client: 200 OK
 ```
 
-## 10. Cross-References
+---
 
-- API contracts: [API_SPECIFICATION.md](API_SPECIFICATION.md)
-- Database schema: [DATABASE_DESIGN.md](DATABASE_DESIGN.md)
-- Model selection rationale: [MODEL_SELECTION.md](MODEL_SELECTION.md)
-- ADR on LLM selection: [adr/001-llm-selection.md](adr/001-llm-selection.md)
-- ADR on vector store: [adr/002-vector-store.md](adr/002-vector-store.md)
-- ADR on verification strategy: [adr/003-verification-strategy.md](adr/003-verification-strategy.md)
-- ADR on repair strategy: [adr/004-repair-strategy.md](adr/004-repair-strategy.md)
+## 5. Database Schema & Persistence
+
+The relational database layer is managed with **SQLAlchemy 2.0 (asyncio)** and **Alembic migrations**:
+
+### 5.1 Document Management Tables
+- `documents`: Primary document records (`id`, `filename`, `file_hash`, `file_size`, `total_pages`, `status`, `error_message`, `created_at`, `updated_at`).
+- `document_pages`: Extracted page content preserving exact 1-based PDF page numbers (`id`, `document_id`, `page_number`, `text`, `char_count`).
+- `document_chunks`: Token-bounded, page-preserving text chunks (`id`, `document_id`, `page_id`, `chunk_index`, `text`, `token_count`, `page_start`, `page_end`).
+
+### 5.2 Verification & Claim Audit Tables
+- `queries`: Full audit record of user questions (`id`, `question`, `created_at`).
+- `query_documents`: Many-to-many link scoping queries to specific documents (`query_id`, `document_id`).
+- `answers`: Generated answers with pipeline metadata (`id`, `query_id`, `answer_text`, `generation_time_ms`, `total_claims`, `supported_claims`, `contradicted_claims`, `unverifiable_claims`, `created_at`).
+- `claims`: Atomic claims decomposed from generated text (`id`, `answer_id`, `claim_text`, `status`, `repaired_text`, `created_at`).
+- `claim_verifications`: NLI classification results per claim (`id`, `claim_id`, `status`, `confidence`, `entailment_score`, `neutral_score`, `contradiction_score`, `created_at`).
+- `claim_evidence`: Supporting or refuting passages linked to verifications (`id`, `verification_id`, `chunk_id`, `document_id`, `similarity_score`, `page_number`, `passage_text`).
+- `repair_attempts`: Audit log of all repair passes (`id`, `claim_id`, `iteration`, `original_claim`, `repaired_claim`, `repair_status`, `created_at`).
+
+---
+
+## 6. Frontend Architecture (`main-frontend/veridoc`)
+
+The user interface is built on **Next.js 15 (App Router)** and **React 19**:
+
+- **App Router Pages**:
+  - `/` — High-impact landing page showcasing the VeriDoc value proposition, synthesis canvas, and interactive architecture.
+  - `/workspace` — Primary document Q&A canvas with evidence inspector, inline page citations, and real-time claim badges.
+  - `/claims` — Dedicated claim verification breakdown showing atomic propositions, NLI probabilities, and repair history.
+  - `/documents` — Document repository with live ingestion statuses (`extracting`, `chunking`, `embedding`, `processed`, `failed`), upload modal, deletion, and index rebuilding.
+  - `/comparison` — Side-by-side standard RAG vs. VeriDoc verified synthesis comparison.
+  - `/evaluation` — Benchmark evaluation results (FaithDial, FactCC, HaluEval).
+  - `/settings` — Model configurations, temperature controls, and system parameters.
+- **Real vs. Demo Mode**:
+  - Global toggle in the navigation sidebar allows transparent switching between live backend inference and demo simulation.
+  - Real mode connects directly to the FastAPI endpoints (`/api/v1/queries`, `/api/v1/documents`, etc.) and displays actionable server error messages upon failure.
+- **Session Synchronization**:
+  - Verified claims generated in the workspace are automatically mirrored to browser `sessionStorage`, allowing instant cross-view exploration in the Claims Audit Inspector.

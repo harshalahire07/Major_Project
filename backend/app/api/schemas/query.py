@@ -1,5 +1,6 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict
 from typing import List, Optional, Literal
+from datetime import datetime
 import uuid
 
 from app.api.schemas.repair import FinalClaimState
@@ -21,3 +22,23 @@ class QueryResponse(BaseModel):
     # Metadata for transparency
     used_chunk_ids: List[uuid.UUID]
     model_name: str
+
+
+class QueryHistoryItem(BaseModel):
+    query_id: uuid.UUID
+    question: str
+    mode: str
+    draft_answer: str
+    final_answer: str
+    claim_count: int
+    created_at: datetime
+    document_ids: List[uuid.UUID] = Field(default_factory=list)
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class QueryHistoryResponse(BaseModel):
+    items: List[QueryHistoryItem]
+    total: int
+    offset: int
+    limit: int

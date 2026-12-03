@@ -253,8 +253,18 @@ export default function ClaimsView() {
   const [filterStatus, setFilterStatus] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>("c-102");
+  const [claimsList, setClaimsList] = useState<FinalClaimState[]>(BENCHMARK_CLAIMS);
 
-  const filtered = BENCHMARK_CLAIMS.filter((c) => {
+  React.useEffect(() => {
+    try {
+      const sessionClaims = JSON.parse(sessionStorage.getItem("veridoc_session_claims") || "[]");
+      if (sessionClaims.length > 0) {
+        setClaimsList([...sessionClaims, ...BENCHMARK_CLAIMS]);
+      }
+    } catch {}
+  }, []);
+
+  const filtered = claimsList.filter((c) => {
     const isRepaired = c.repair_status === "REPAIRED";
     const status = isRepaired ? "REPAIRED" : c.final_verification_result.status;
 

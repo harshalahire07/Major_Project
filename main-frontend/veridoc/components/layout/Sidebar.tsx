@@ -28,6 +28,8 @@ export default function Sidebar() {
   const [isDark, setIsDark] = useState(false);
   const [backendStatus, setBackendStatus] = useState<"checking" | "online" | "offline">("checking");
 
+  const [isDemo, setIsDemo] = useState(false);
+
   useEffect(() => {
     // Check initial dark mode from document or localStorage
     const savedTheme = localStorage.getItem("verity_theme");
@@ -39,11 +41,19 @@ export default function Sidebar() {
       document.documentElement.classList.remove("dark");
     }
 
+    setIsDemo(apiClient.isDemoMode());
+
     // Check backend health
     apiClient.checkHealth().then((health) => {
       setBackendStatus(health ? "online" : "offline");
     });
   }, []);
+
+  const toggleDemoMode = () => {
+    const next = !isDemo;
+    apiClient.setDemoMode(next);
+    setIsDemo(next);
+  };
 
   const toggleTheme = () => {
     if (isDark) {
@@ -169,12 +179,21 @@ export default function Sidebar() {
               />
               <span className="text-slate-600 dark:text-slate-400">
                 {backendStatus === "online"
-                  ? "FastAPI 8000 Online"
+                  ? isDemo ? "Online (Demo Mode)" : "FastAPI 8000 Online"
                   : backendStatus === "checking"
                   ? "Connecting..."
-                  : "Offline (Local Mock)"}
+                  : isDemo ? "Demo Mode (Mocked)" : "Backend Offline"}
               </span>
             </div>
+
+            <button
+              onClick={toggleDemoMode}
+              className="mt-2 w-full text-[10px] font-medium py-1 px-2 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 flex items-center justify-between"
+              title="Toggle between Real API and Demo Fallback Mode"
+            >
+              <span>Mode: {isDemo ? "Demo Mode" : "Real System"}</span>
+              <span className={`w-2 h-2 rounded-full ${isDemo ? "bg-amber-500" : "bg-emerald-500"}`} />
+            </button>
           </div>
         )}
 

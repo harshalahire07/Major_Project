@@ -122,6 +122,19 @@ export const apiClient = {
     }
   },
 
+  isDemoMode(): boolean {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("veridoc_demo_mode") === "true";
+    }
+    return false;
+  },
+
+  setDemoMode(enabled: boolean): void {
+    if (typeof window !== "undefined") {
+      localStorage.setItem("veridoc_demo_mode", enabled ? "true" : "false");
+    }
+  },
+
   async checkHealth(): Promise<{ status: string; version: string; environment: string } | null> {
     try {
       const res = await fetch(`${getApiBaseUrl()}/api/health`, { method: "GET" });
@@ -137,16 +150,31 @@ export const apiClient = {
       const res = await fetch(`${getApiBaseUrl()}/api/v1/documents?offset=${offset}&limit=${limit}`);
       if (res.ok) {
         const data = await res.json();
-        if (data && Array.isArray(data.items) && data.items.length > 0) {
+        if (data && Array.isArray(data.items)) {
           return data;
         }
       }
     } catch {
-      // Return seed data fallback
+      if (this.isDemoMode()) {
+        return {
+          items: SEED_DOCUMENTS,
+          total: SEED_DOCUMENTS.length,
+          offset,
+          limit,
+        };
+      }
+    }
+    if (this.isDemoMode()) {
+      return {
+        items: SEED_DOCUMENTS,
+        total: SEED_DOCUMENTS.length,
+        offset,
+        limit,
+      };
     }
     return {
-      items: SEED_DOCUMENTS,
-      total: SEED_DOCUMENTS.length,
+      items: [],
+      total: 0,
       offset,
       limit,
     };
@@ -157,17 +185,18 @@ export const apiClient = {
       const res = await fetch(`${getApiBaseUrl()}/api/v1/documents/${id}`);
       if (res.ok) return await res.json();
     } catch {
-      // Fallback
-    }
-    const seed = SEED_DOCUMENTS.find((d) => d.id === id);
-    if (seed) {
-      return {
-        ...seed,
-        pages: Array.from({ length: seed.page_count }, (_, i) => ({
-          page_number: i + 1,
-          text_length: 1250,
-        })),
-      };
+      if (this.isDemoMode()) {
+        const seed = SEED_DOCUMENTS.find((d) => d.id === id);
+        if (seed) {
+          return {
+            ...seed,
+            pages: Array.from({ length: seed.page_count }, (_, i) => ({
+              page_number: i + 1,
+              text_length: 1250,
+            })),
+          };
+        }
+      }
     }
     return null;
   },
@@ -225,24 +254,58 @@ export const apiClient = {
       if (err?.error?.message) {
         throw new Error(err.error.message);
       }
+      throw new Error(`Query failed with status ${res.status}`);
     } catch (e: any) {
-      if (e?.message && !e.message.includes("Failed to fetch")) {
-        throw e;
+      if (this.isDemoMode()) {
+        // Explicit Demo Mode is active
+        await new Promise((r) => setTimeout(r, 1000));
+        return generateFallbackQueryResponse(question, documentIds[0] || SEED_DOCUMENTS[0].id, mode);
       }
+      // In real application mode, throw descriptive error so user is aware
+      throw new Error(
+        e?.message ||
+          `Failed to connect to backend at ${getApiBaseUrl()}. Please ensure FastAPI and Ollama are running, or enable Demo Mode in Settings.`
+      );
     }
+  },
 
-    // Provide intelligent simulated response if LLM runtime is offline
-    await new Promise((r) => setTimeout(r, 1200));
-    return generateFallbackQueryResponse(question, documentIds[0] || SEED_DOCUMENTS[0].id, mode);
+  async getQueryHistory(offset = 0, limit = 20): Promise<{
+    items: Array<{
+      query_id: string;
+      question: string;
+      mode: string;
+      draft_answer: string;
+      final_answer: string;
+      claim_count: number;
+      created_at: string;
+      document_ids: string[];
+    }>;
+    total: number;
+  }> {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/v1/queries/history?offset=${offset}&limit=${limit}`);
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {}
+    return { items: [], total: 0 };
+  },
+
+  async rebuildIndex(): Promise<{ status: string; message: string; total_chunks: number }> {
+    const res = await fetch(`${getApiBaseUrl()}/api/v1/documents/rebuild-index`, {
+      method: "POST",
+    });
+    if (!res.ok) {
+      throw new Error(`Failed to rebuild index: HTTP ${res.status}`);
+    }
+    return await res.json();
   },
 
   async getEvaluationMetrics(): Promise<EvaluationMetrics> {
     try {
       const res = await fetch(`${getApiBaseUrl()}/api/v1/evaluation/metrics`);
       if (res.ok) return await res.json();
-    } catch {
-      // Fallback
-    }
+    } catch {}
     return SEED_METRICS;
   },
 
@@ -253,9 +316,7 @@ export const apiClient = {
         const data = await res.json();
         if (data?.items) return data.items;
       }
-    } catch {
-      // Fallback
-    }
+    } catch {}
     return SEED_SUMMARY_ITEMS;
   },
 };

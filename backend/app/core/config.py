@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     database_password: str = "changeme"
 
     llm_provider: str = "local"
-    llm_model_name: str = "qwen3:4b-instruct"
+    llm_model_name: str = "qwen2.5:3b"
     llm_temperature: float = 0.1
     llm_max_tokens: int = 1024
     llm_timeout: float = 120.0
@@ -38,6 +38,7 @@ class Settings(BaseSettings):
     repair_max_iterations: int = 2
     repair_temperature: float = 0.1
     repair_additional_retrieval_top_k: int = 5
+    repair_entailment_threshold: float = 0.60
 
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_device: str | None = None  # None allows auto-detection or fallback
@@ -55,7 +56,13 @@ class Settings(BaseSettings):
     faiss_mapping_path: str = "data/faiss/mapping.json"
     retrieval_top_k: int = 5
 
-    cors_origins: list[str] = ["http://localhost:5173"]
+    cors_origins: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "*",
+    ]
 
     model_config = {"env_file": ".env", "extra": "ignore"}
 

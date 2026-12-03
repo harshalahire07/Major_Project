@@ -331,20 +331,20 @@ const ARCHITECTURE_STAGES = [
     id: 0,
     code: 'STAGE 01',
     name: 'PDF Ingestion & Page Chunking',
-    tech: 'Python · PyMuPDF · PostgreSQL',
+    tech: 'Document Extraction · Page-Number Preservation',
     summary:
       'Uploads PDF files, extracts text while preserving exact document filenames and page numbers, and segments content into overlapping semantic passages.',
     input: 'Research_Paper.pdf (18 pages), Project_Report.pdf (12 pages)',
-    output: '134 Page-Linked Document Chunks stored in PostgreSQL',
+    output: '134 Page-Linked Document Chunks indexed',
     color: '#3B82F6'
   },
   {
     id: 1,
     code: 'STAGE 02',
-    name: 'Dense Embeddings & FAISS Retrieval',
-    tech: 'Embeddings · FAISS Vector Index · FastAPI',
+    name: 'Dense Embeddings & Semantic Retrieval',
+    tech: 'Semantic Vector Search · Passage Retrieval',
     summary:
-      'Encodes document chunks and user natural-language questions into dense vectors, executing sub-millisecond top-K similarity search in FAISS.',
+      'Encodes document chunks and user natural-language questions into dense vectors, executing sub-millisecond top-K similarity search.',
     input: 'User Query: "What are the main limitations of the proposed system?"',
     output: 'Top-K Relevant Passages (Page 6, Page 14)',
     color: '#6366F1'
@@ -353,7 +353,7 @@ const ARCHITECTURE_STAGES = [
     id: 2,
     code: 'STAGE 03',
     name: 'Atomic Claim Split & NLI Verification',
-    tech: 'Qwen · Ollama · Natural Language Inference (NLI)',
+    tech: 'Claim Decomposition · Evidence Verification',
     summary:
       'Breaks the draft AI answer into standalone atomic claims and runs NLI classification against retrieved PDF passages to label each SUPPORTED, CONTRADICTED, or UNVERIFIABLE.',
     input: '3 Extracted Atomic Claims from Draft Response',
@@ -817,10 +817,6 @@ const FAQ_ITEMS = [
   {
     q: 'Can every unsupported or contradicted claim be automatically repaired?',
     a: 'Contradicted claims can be automatically repaired when the retrieved source passage provides the corrective fact. Unverifiable claims—where the uploaded PDFs simply do not mention the topic—cannot be fabricated and are instead flagged or omitted so they are never presented as verified facts.'
-  },
-  {
-    q: 'What technology stack powers Verity AI?',
-    a: 'Verity AI is built with Python, FastAPI, PostgreSQL, dense vector Embeddings indexed in FAISS, Natural Language Inference (NLI) verification models, and Qwen running locally through Ollama.'
   }
 ];
 
@@ -1002,12 +998,6 @@ export default function VerityLandingPage() {
             >
               Features
             </button>
-            <button
-              onClick={() => scrollTo('technology')}
-              className="hover:text-[#111215] transition-colors py-5"
-            >
-              Technology
-            </button>
             <Link
               href="/workspace"
               className="text-blue-600 hover:text-blue-700 font-semibold py-5 transition-colors"
@@ -1086,7 +1076,6 @@ export default function VerityLandingPage() {
               { label: 'Product', id: 'product' },
               { label: 'How It Works (2D & 3D)', id: 'how-it-works' },
               { label: 'Features', id: 'features' },
-              { label: 'Technology', id: 'technology' },
               { label: 'About & FAQ', id: 'about' }
             ].map((item) => (
               <button
@@ -1162,7 +1151,7 @@ export default function VerityLandingPage() {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                NotebookLM Studio (3-Pane Workspace)
+                3-Pane Document Workspace
               </button>
               <button
                 onClick={() => setHeroStageMode('intro3d')}
@@ -1228,12 +1217,12 @@ export default function VerityLandingPage() {
                     onClick={() => setHeroStageMode('workspace')}
                     className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors"
                   >
-                    Open 3-Pane Studio
+                    Open 3-Pane Workspace
                   </button>
                 </div>
               </div>
             ) : (
-              /* 3-Pane NotebookLM Studio */
+              /* 3-Pane Document Workspace */
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 pt-3">
                 {/* LEFT PANE — SOURCES */}
                 <div className="lg:col-span-3 rounded-2xl bg-slate-900 p-4 border border-slate-800 flex flex-col justify-between">
@@ -1531,7 +1520,7 @@ export default function VerityLandingPage() {
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                NotebookLM-Style Flow
+                Step-by-Step Pipeline Flow
               </button>
             </div>
           </div>
@@ -1825,69 +1814,14 @@ export default function VerityLandingPage() {
       </section>
 
       {/* ===================================================================
-          SECTION 7 — TECHNOLOGY (Practical Academic Pipeline & Stack)
+          SECTION 7 — FAQ & ACCORDION
       =================================================================== */}
-      <section id="technology" className="py-24 bg-[#F7F6F2] border-t border-[#E2DFD7]">
-        <div className="max-w-[1320px] mx-auto px-6">
-          <div className="max-w-2xl mb-16">
-            <span className="text-xs font-mono uppercase tracking-widest text-slate-500 mb-3 block">
-              05 / TECH STACK & ARCHITECTURE
-            </span>
-            <h2 className="text-3xl sm:text-5xl font-bold tracking-tight text-[#111215] mb-4">
-              A practical AI pipeline, built around evidence.
-            </h2>
-            <p className="text-slate-600 text-base sm:text-lg">
-              Engineered with robust open-source foundations and rigorous NLI verification models.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-6">
-            {[
-              { name: 'Python', role: 'Core Engine & Logic', icon: Code2 },
-              { name: 'FastAPI', role: 'High-Performance API', icon: Server },
-              { name: 'PostgreSQL', role: 'Document & Chunk Storage', icon: Database },
-              { name: 'Ollama', role: 'Local Model Runtime', icon: Cpu },
-              { name: 'Qwen', role: 'LLM Synthesis & Reasoning', icon: Sparkles },
-              { name: 'FAISS', role: 'Dense Vector Indexing', icon: Search },
-              { name: 'Embeddings', role: 'Semantic Representation', icon: Layers },
-              { name: 'Natural Language Inference', role: 'Claim Classification (NLI)', icon: ShieldCheck }
-            ].map((tech, idx) => {
-              const IconComp = tech.icon;
-              return (
-                <div
-                  key={idx}
-                  className="bg-white rounded-2xl p-6 border border-[#E2DFD7] flex flex-col justify-between hover:border-slate-400 transition-all"
-                >
-                  <div className="flex items-center justify-between mb-4">
-                    <span className="font-mono text-xs text-slate-400 font-semibold">
-                      0{idx + 1}
-                    </span>
-                    <IconComp className="w-5 h-5 text-slate-700" />
-                  </div>
-                  <div>
-                    <h3 className="text-lg font-bold text-[#111215] mb-1">
-                      {tech.name}
-                    </h3>
-                    <p className="text-xs text-slate-500 font-mono">
-                      {tech.role}
-                    </p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
-
-      {/* ===================================================================
-          SECTION 8 — FAQ & ACCORDION
-      =================================================================== */}
-      <section id="about" className="py-24 bg-white border-t border-slate-200">
+      <section id="about" className="py-24 bg-[#F7F6F2] border-t border-[#E2DFD7]">
         <div className="max-w-[1320px] mx-auto px-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12">
             <div className="lg:col-span-5">
               <span className="text-xs font-mono uppercase tracking-widest text-slate-500 mb-3 block">
-                06 / FREQUENTLY ASKED QUESTIONS
+                05 / FREQUENTLY ASKED QUESTIONS
               </span>
               <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#111215] mb-4">
                 Everything you need to know about Verity AI.
@@ -1953,10 +1887,10 @@ export default function VerityLandingPage() {
                 Get Started
               </button>
               <button
-                onClick={() => scrollTo('technology')}
+                onClick={() => scrollTo('how-it-works')}
                 className="px-8 py-4 rounded-full bg-slate-900 text-white font-semibold text-sm border border-slate-800 hover:bg-slate-800 transition-colors"
               >
-                Explore the Technology
+                Explore How It Works
               </button>
             </div>
           </div>
@@ -2011,23 +1945,23 @@ export default function VerityLandingPage() {
 
           <div>
             <h4 className="text-xs font-mono font-semibold uppercase tracking-wider text-slate-900 mb-4">
-              Technology
+              Resources
             </h4>
             <ul className="space-y-2.5 text-xs text-slate-600">
               <li>
-                <button onClick={() => scrollTo('technology')} className="hover:text-[#111215]">
-                  Pipeline Stack
-                </button>
+                <Link href="/workspace" className="hover:text-[#111215]">
+                  Live Workspace
+                </Link>
               </li>
               <li>
-                <button onClick={() => scrollTo('technology')} className="hover:text-[#111215]">
-                  FAISS & Embeddings
-                </button>
+                <Link href="/documents" className="hover:text-[#111215]">
+                  Document Library
+                </Link>
               </li>
               <li>
-                <button onClick={() => scrollTo('technology')} className="hover:text-[#111215]">
-                  NLI Verification
-                </button>
+                <Link href="/evaluation" className="hover:text-[#111215]">
+                  Evaluation Metrics
+                </Link>
               </li>
               <li>
                 <button onClick={() => scrollTo('about')} className="hover:text-[#111215]">
@@ -2064,7 +1998,7 @@ export default function VerityLandingPage() {
         <div className="max-w-[1320px] mx-auto px-6 pt-8 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between text-xs text-slate-400">
           <p>© {new Date().getFullYear()} Verity AI. All rights reserved.</p>
           <p className="font-mono mt-2 sm:mt-0">
-            Designed with NotebookLM & Google Antigravity inspiration.
+            Built for transparent, evidence-grounded document reasoning.
           </p>
         </div>
       </footer>
